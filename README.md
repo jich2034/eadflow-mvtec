@@ -1,4 +1,4 @@
-# Multi-Scale EADFlow for High-Resolution Anomaly Detection (MVTec AD 2)
+# Multi-Scale EADFlow for High-Resolution Anomaly Detection (MVTec AD 2: sheet_metal)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)
@@ -83,7 +83,7 @@ eadflow/
 
 ## Quick Start (Usage)
 
-Please **run all commands from the project root (`eadflow-mvtec-ad2/`) with the `-m` option**.
+Please **run all commands from the project root (`eadflow-mvtec/`) with the `-m` option**.
 
 ### 1. Setting Up the Environment (Installation)
 ```bash
@@ -127,6 +127,12 @@ python -m src.infer.predict_test_private
 ```
 
 ---
+## Pretrained vgg16 Model
+
+Place `vgg16_gap_imagenet1k.pth` inside `eadflow-mvtec/` before running infer scripts.
+
+* **Google Drive **: `https://drive.google.com/file/d/1347Cl4yoHGlLUJ9TUc0AXNNTWscebt74/view?usp=sharing`
+* **SHA-256**: `bfb93d0656f18402501342ea38d64dd92e42c2d60c180e8983af4fc1d8f39455`
 
 ## References
 
