@@ -126,13 +126,13 @@ python -m src.infer.eval_f1_metrics
 python -m src.infer.predict_test_private
 ```
 
----
-## Pretrained vgg16 Model
+### Pre-trained Weights & Dataset Notice
 
-Place `vgg16_gap_imagenet1k.pth` inside `eadflow-mvtec/` before running infer scripts.
+Neither model weights nor dataset images are distributed in this repository; only inference results are published for non-commercial research and educational purposes.
 
-* **Google Drive **: `https://drive.google.com/file/d/1347Cl4yoHGlLUJ9TUc0AXNNTWscebt74/view?usp=sharing`
-* **SHA-256**: `bfb93d0656f18402501342ea38d64dd92e42c2d60c180e8983af4fc1d8f39455`
+- **Pre-trained initialization**: `torchvision.models.vgg16_bn(weights=VGG16_BN_Weights.IMAGENET1K_V1)` (`DEFAULT`, checkpoint `vgg16_bn-6c64b313.pth`), distributed under the [BSD 3-Clause License](https://github.com "pytorch/vision BSD 3-Clause License")
+- **Fine-tuning setup**: Replaced the original FC layers with Global Average Pooling (GAP) and fine-tuned end-to-end (including convolutional layers) on ImageNet-1K (ILSVRC2012)
+- **Dataset terms**: Use of ImageNet-1K is subject to the ImageNet Terms of Access (non-commercial research and educational purposes only)
 
 ## References
 
