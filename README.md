@@ -5,17 +5,23 @@
 ![Lightning](https://shields.io/badge/PyTorch%20Lightning-2.x-792EE5?logo=lightning&logoColor=white)
 ![GPU](https://shields.io/badge/GPU-GTX%201050%20Ti%20(4GB)-76B900?logo=nvidia&logoColor=white)
 
-**This is a lightweight anomaly detection pipeline for ultra-high-resolution industrial images (`4224 × 1056 px`) based on **Edge-Enhanced and Dual-Attention Normalizing Flow (EADFlow)**.
-It is designed to run even on entry-level GPUs (**4 GB VRAM**) and achieves detection of extremely fine scratches on **MVTec AD 2 (`sheet_metal`)** while maintaining robustness against environmental variations (such as changes in lighting and positional shifts).
+**This is a lightweight anomaly detection pipeline for ultra-high-resolution industrial images (4224 x 1056 px) based on Edge-Enhanced and Dual-Attention Normalizing Flow (EADFlow).
+It runs on entry-level GPUs (4 GB VRAM) and targets fine scratch detection on MVTec AD 2 (sheet_metal) under lighting changes and positional shifts.
 
 ---
 
 ## Key Features
 
-* **Lightweight Backbone (`VGG16_GAP`)**: By eliminating fully connected layers and freezing them (fixing `eval`), VRAM consumption is reduced to approximately `0.4–0.6 GB`.
-* **Training Stabilization (`EADFlowNeck` + Bounded `FlowHead`)**: Prevents mode collapse (z → 0 contraction) characteristic of normalized flow networks by utilizing Frequency Edge Detection and Amplification (FDEAM), dual attention (FLGAttention), `BatchNorm2d`, and a bounded scale transformation (`exp(2.0 * tanh(s))`).
-* **Boundary Noise Removal Inference (`trim=32`)**: After mirror padding segmentation, the outer `32 px` derived from convolution padding is discarded, and only the central `192 × 192 px` is combined using overlapping average.
-* **Multiscale Hybrid Fusion**: `Stage 2 (128ch)`, which is strong at detecting fine line locations, and `Stage 3 (256ch)`, which excels at suppressing wide-area background noise, are fused via addition and multiplication, and the result is evaluated based on the integral of abnormal energy within the dynamic ROI.
+* **Lightweight Backbone (VGG16_GAP): Replaces fully connected layers with Global Average Pooling (GAP) and keeps weights frozen (eval mode), reducing backbone VRAM usage to approximately 0.4-0.6 GB.
+* **Training Stabilization (EADFlowNeck + Bounded FlowHead): Combines frequency-domain edge enhancement (FDEAM), dual attention (FLGAttention), BatchNorm2d, and bounded affine scale transformation (exp(2.0 * tanh(s))) to suppress normalizing-flow instability.
+* **Boundary Noise Removal Inference (trim=32): Splits reflect-padded images into 256 x 256 px tiles, discards the outer 32 px border, and stitches the central 192 x 192 px regions by overlap averaging.
+* **Multi-Scale Hybrid Fusion: Fuses Stage 2 (128ch) (fine scratch localization) and Stage 3 (256ch) (wide-area background suppression) via additive and multiplicative terms, scoring excess anomaly energy inside a dynamic ROI.
+
+## Pre-trained Weights & Dataset Notice
+
+**Neither model weights nor dataset images are distributed in this repository. Switch backbone profiles via EADFLOW_BACKBONE (openimages-300 on main, or imagenet for the frozen v1.0-imagenet baseline).
+* **main branch (openimages-300 scratch initialization): Uses vgg16_gap_oi300_backbone.pth, trained from random initialization on a 300-class Open Images subset (individual Open Images photos and annotations remain subject to their respective upstream licenses).
+* **Frozen v1.0-imagenet tag (archive/imagenet-v1 branch): Initialized from torchvision.models.vgg16_bn(weights=VGG16_BN_Weights.IMAGENET1K_V1) (DEFAULT, checkpoint vgg16_bn-6c64b313.pth) under the BSD 3-Clause License (pytorch/vision), with FC layers replaced by GAP and fine-tuned end-to-end on ImageNet-1K (ILSVRC2012; non-commercial research and educational use only under the ImageNet Terms of Access).
 
 ---
 
@@ -25,24 +31,25 @@ It is designed to run even on entry-level GPUs (**4 GB VRAM**) and achieves dete
 
 ---
 
-## Benchmark Results on MVTec AD 2 `sheet_metal`
+## Open Images 300 Ablation
 
-These are evaluation results for `test_public` (114 images total: including standard conditions `regular`, overexposure, underexposure, and positional shifts `shift_1–3`).
+To avoid ImageNet-1K limits, `main` tests a scratch `VGG16_GAP` backbone (`openimages-300`, `vgg16_gap_oi300_backbone.pth`).
 
-| Evaluation Conditions | Image AUROC | Image F1 (Operational Threshold) | Image F1-max | Precision / Recall | Pixel AUROC | Pixel F1-max |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Standard Conditions (only `regular`)** | **0.9417** | **0.9655** | **0.9655** | **1.0000 / 0.9333** | — | **0.4147** |
-| **All conditions (including variation and positional shifts)** | **0.8574** | **0.8623** | **0.9180** | **0.9351 / 0.8000** | **0.8049** | **0.3326** |
+- **EADFlow Stage 2 (`c=0.5`, `affine=False`, residual `0.1`, `epoch=02`)**: `pixel_th=23.98`, regular AUROC `0.4667`, all AUROC `0.5343`.
+- **EADFlow Stage 2 (`c=2.0`, `lr=2e-5`, `epoch=01`)**: `pixel_th=267.12`, regular AUROC `0.5833`, all AUROC `0.6620`.
+- **EADFlow Stage 3 (`c=2.0`, `lr=1e-4`, `epoch=01`)**: `pixel_th=71.23`, regular AUROC `0.6500`, all AUROC `0.6227`.
+- **EADFlow Stage 2 (`c=2.0`, `lr=1e-4`, `epoch=00`)**: `pixel_th=967.90`, regular AUROC `0.7333`, all AUROC `0.6391`.
+- **Mahalanobis Stage 3 (`256x256`)**: `pixel_th=29.12`, regular AUROC `0.6333`, all AUROC `0.6454`.
+- **Mahalanobis Stage 1+2 (`192x192`)**: `pixel_th=27.85`, regular AUROC `0.7000`, all AUROC `0.5898`.
+- **Mahalanobis Stage 2 (`128x128`)**: `pixel_th=20.51`, regular AUROC `0.8000`, all AUROC `0.7051`.
 
-> **Note**: The operational thresholds (`pixel_th`, `image_th`) are automatically calibrated from the normal data (`good_regular`) in `test_public`.
+### Findings
+
+- **Best layer**: `Stage 2` (`128ch`, `64x64`) beats both `Stage 1+2` (lighting noise) and `Stage 3` (coarse maps).
+- **Flow drop**: `FlowHead` grew `log|det J|` and shrank `z`, lowering scores below training-free `Stage 2` Mahalanobis.
+
 
 ---
-
-## Qualitative Detection Result (Visualization)
-
-Below is a detection example on `bad_003_regular.png` (`test_public`). Despite severe surface textures and boundary edges, the multi-scale pipeline isolates the micro-scratch cleanly in a single bounding box (`Regions: 1`).
-
-![Detection Result on bad_003_regular](docs/sample_bad_003_regular.png)
 
 ## Directory Structure
 
@@ -128,11 +135,10 @@ python -m src.infer.predict_test_private
 
 ### Pre-trained Weights & Dataset Notice
 
-Neither model weights nor dataset images are distributed in this repository; only inference results are published for non-commercial research and educational purposes.
+Neither model weights nor dataset images are distributed in this repository; only inference results are published.
 
-- **Pre-trained initialization**: `torchvision.models.vgg16_bn(weights=VGG16_BN_Weights.IMAGENET1K_V1)` (`DEFAULT`, checkpoint `vgg16_bn-6c64b313.pth`), distributed under the [BSD 3-Clause License](https://github.com "pytorch/vision BSD 3-Clause License")
-- **Fine-tuning setup**: Replaced the original FC layers with Global Average Pooling (GAP) and fine-tuned end-to-end (including convolutional layers) on ImageNet-1K (ILSVRC2012)
-- **Dataset terms**: Use of ImageNet-1K is subject to the ImageNet Terms of Access (non-commercial research and educational purposes only)
+- **`main` (`openimages-300`)**: Uses `vgg16_gap_oi300_backbone.pth`, trained from random initialization (no ImageNet weights) on a 300-class Open Images subset. Upstream photo and annotation licenses apply.
+- **Frozen `v1.0-imagenet` tag (`archive/imagenet-v1`)**: Initialized from `torchvision.models.vgg16_bn(weights=VGG16_BN_Weights.IMAGENET1K_V1)` (`vgg16_bn-6c64b313.pth`, [BSD 3-Clause License](https://github.com/pytorch/vision/blob/main/LICENSE)), with FC layers replaced by GAP and fine-tuned end-to-end on ImageNet-1K (ILSVRC2012; non-commercial research and educational use only under the ImageNet Terms of Access).
 
 ## References
 
