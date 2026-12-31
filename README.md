@@ -31,17 +31,18 @@ It runs on entry-level GPUs (4 GB VRAM) and targets fine scratch detection on MV
 
 ---
 
-## Open Images 300 Ablation
+## Open Images 300 Results (`test_public`)
 
-To avoid ImageNet-1K limits, `main` tests a scratch `VGG16_GAP` backbone (`openimages-300`, `vgg16_gap_oi300_backbone.pth`).
+- EADFlow Stage 2 (`c=0.5`, `affine=False`, residual `0.1`, `ep02`): `th=23.98`, regular `0.4667`, all `0.5343`.
+- EADFlow Stage 2 (`c=2.0`, `lr=2e-5`, `ep01`): `th=267.12`, regular `0.5833`, all `0.6620`.
+- EADFlow Stage 3 (`c=2.0`, `lr=1e-4`, `ep01`): `th=71.23`, regular `0.6500`, all `0.6227`.
+- EADFlow Stage 2 (`c=2.0`, `lr=1e-4`, `ep00`): `th=967.90`, regular `0.7333`, all `0.6391`.
+- Mahalanobis Stage 3 (`256x256`): `th=29.12`, regular `0.6333`, all `0.6454`.
+- Mahalanobis Stage 1+2 (`192x192`): `th=27.85`, regular `0.7000`, all `0.5898`.
+- PatchCore-kNN Stage 2 (L2-normalized, `bank=4096, k=3`): `th=0.0851`, regular `0.7333`, all `0.6866`.
+- Mahalanobis Stage 2 (`128x128`): `th=20.51`, regular `0.8000`, all `0.7051`.
+- Mahalanobis Stage 2 + `3x3` AvgPool (`128x128`): `th=19.53`, regular `0.8833`, all `0.8306`.
 
-- **EADFlow Stage 2 (`c=0.5`, `affine=False`, residual `0.1`, `epoch=02`)**: `pixel_th=23.98`, regular AUROC `0.4667`, all AUROC `0.5343`.
-- **EADFlow Stage 2 (`c=2.0`, `lr=2e-5`, `epoch=01`)**: `pixel_th=267.12`, regular AUROC `0.5833`, all AUROC `0.6620`.
-- **EADFlow Stage 3 (`c=2.0`, `lr=1e-4`, `epoch=01`)**: `pixel_th=71.23`, regular AUROC `0.6500`, all AUROC `0.6227`.
-- **EADFlow Stage 2 (`c=2.0`, `lr=1e-4`, `epoch=00`)**: `pixel_th=967.90`, regular AUROC `0.7333`, all AUROC `0.6391`.
-- **Mahalanobis Stage 3 (`256x256`)**: `pixel_th=29.12`, regular AUROC `0.6333`, all AUROC `0.6454`.
-- **Mahalanobis Stage 1+2 (`192x192`)**: `pixel_th=27.85`, regular AUROC `0.7000`, all AUROC `0.5898`.
-- **Mahalanobis Stage 2 (`128x128`)**: `pixel_th=20.51`, regular AUROC `0.8000`, all AUROC `0.7051`.
 
 ### Findings
 
