@@ -44,12 +44,12 @@ class MVTecAD2RobustDataset(Dataset):
         return self.transform(patch), 0
 
 def train():
-    DATA_ROOT = "./data/mvtec_ad_2/sheet_metal"
-    CHECKPOINT_DIR = "./checkpoints/sheet_metal_stage3_robust"
+    DATA_ROOT = "C:/Dataset/mvtec_ad_2/sheet_metal"
+    CHECKPOINT_DIR = "./checkpoints/sheet_metal_stage2_oi300_lr2e5"
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
     BATCH_SIZE = 12
-    NUM_WORKERS = 4
+    NUM_WORKERS = 2
     MAX_EPOCHS = 3
     STAGE_IDX = 3  # ★ 広域文脈(256ch, 32x32)を捉える Stage 3 を学習
 
@@ -69,7 +69,7 @@ def train():
     )
 
     vgg16 = get_pretrained_vgg()
-    model = EADFlowModule(trained_vgg=vgg16, stage_idx=STAGE_IDX, lr=1e-4)
+    model = EADFlowModule(trained_vgg=vgg16, stage_idx=STAGE_IDX, lr=2e-5)
     model.lr = 1e-4
 
     checkpoint_callback = ModelCheckpoint(

@@ -7,6 +7,7 @@ import torch.nn.functional as F
 from PIL import Image
 from sklearn.metrics import roc_auc_score
 from torchvision import transforms
+from sklearn.metrics import f1_score, roc_auc_score
 
 from src.model import build_input_normalize, get_pretrained_vgg
 
@@ -40,13 +41,13 @@ class ThermalGuard:
                 if "1050" in name or "NVIDIA" in name.upper():
                     self.gpu_handle = handle
                     self.has_nvml = True
-                    print(
-                        f"温度監視GPUを特定しました: [{i}] {name} "
-                        f"(目標上限: {self.target_temp}℃)"
-                    )
+#                    print(
+#                        f"温度監視GPUを特定しました: [{i}] {name} "
+#                        f"(目標上限: {self.target_temp}℃)"
+#                    )
                     break
         except Exception as e:
-            print(f"GPU温度監視の初期化失敗（固定休憩で動作）: {e}")
+            print(f"GPU Temperature Monitoring Initialization Failed (Operating with a Fixed Interval): {e}")
 
     def wait(self) -> None:
         """呼び出されたタイミングで温度を見て4段階ブレーキをかける"""
@@ -96,9 +97,14 @@ def apply_roi_mask(score_map: np.ndarray, img_rgb: np.ndarray, erode_px: int = 5
     return score_map * roi_mask
 
 
-def get_region_based_score(score_map: np.ndarray, pixel_th: float, min_area: int = 40) -> float:
+def get_region_based_score(
+    score_map: np.ndarray,
+    pixel_th: float,
+    min_area: int = 120,
+    min_energy: float = 200.0,
+) -> float:
     binary_mask = (score_map > pixel_th).astype(np.uint8) * 255
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
     binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel)
 
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask)
@@ -107,8 +113,81 @@ def get_region_based_score(score_map: np.ndarray, pixel_th: float, min_area: int
         if stats[i, cv2.CC_STAT_AREA] < min_area:
             continue
         region_scores = score_map[labels == i]
-        total_energy += float(np.sum(np.maximum(region_scores - pixel_th, 0.0)))
+        energy = float(np.sum(np.maximum(region_scores - pixel_th, 0.0)))
+        if energy < min_energy:
+            continue
+        total_energy += energy
     return total_energy
+
+
+def save_boxed_visualization(
+    img_path: str,
+    score_map: np.ndarray,
+    pixel_th: float,
+    img_th: float,
+    out_path: str,
+    min_area: int = 120,
+    min_energy: float = 200.0,
+) -> None:
+    img_bgr = cv2.imread(img_path)
+    if img_bgr is None:
+        raise FileNotFoundError(f"Failed to read image: {img_path}")
+
+    binary_mask = (score_map > pixel_th).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
+    binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel)
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask)
+    total_energy = 0.0
+    box_count = 0
+
+    for i in range(1, num_labels):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        region_scores = score_map[labels == i]
+        energy = float(np.sum(np.maximum(region_scores - pixel_th, 0.0)))
+        if energy < min_energy:
+            continue
+
+        x = int(stats[i, cv2.CC_STAT_LEFT])
+        y = int(stats[i, cv2.CC_STAT_TOP])
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        total_energy += energy
+        box_count += 1
+
+        cv2.rectangle(img_bgr, (x, y), (x + w, y + h), (0, 0, 255), 4)
+        cv2.putText(
+            img_bgr,
+            f"E={energy:.0f}",
+            (x, max(30, y - 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.9,
+            (0, 0, 255),
+            2,
+            cv2.LINE_AA,
+        )
+
+    verdict = "NG" if total_energy > img_th else "OK"
+    header = (
+        f"openimages-300 Stage2 Maha+7x7 | {verdict} | "
+        f"score={total_energy:.1f} (th={img_th:.1f}) | boxes={box_count}"
+    )
+    cv2.putText(
+        img_bgr,
+        header,
+        (24, 52),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.1,
+        (0, 0, 255) if verdict == "NG" else (0, 180, 0),
+        3,
+        cv2.LINE_AA,
+    )
+
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    cv2.imwrite(out_path, img_bgr)
+    print(f"Saved boxed image: {out_path} ({verdict}, boxes={box_count})")
 
 
 @torch.no_grad()
@@ -130,8 +209,9 @@ def extract_stage_feature_local_avg(
             h.remove()
 
     # L2 正規化は行わず、3x3 近傍平均だけを追加して共分散ホワイトニングへ渡す
-    return F.avg_pool2d(pools[stage_idx - 1], kernel_size=3, stride=1, padding=1)
-
+    #return F.avg_pool2d(pools[stage_idx - 1], kernel_size=3, stride=1, padding=1)
+    #return F.avg_pool2d(pools[stage_idx - 1], kernel_size=5, stride=1, padding=2)
+    return F.avg_pool2d(pools[stage_idx - 1], kernel_size=7, stride=1, padding=3)
 
 @torch.no_grad()
 def fit_channel_gaussian(
@@ -227,6 +307,124 @@ def predict_mahalanobis_map(
     return score_sum / np.maximum(weight_sum, 1.0)
 
 
+def build_mask_index(test_public_dir: str) -> dict[str, str]:
+    index: dict[str, str] = {}
+    for p in glob.glob(os.path.join(test_public_dir, "**", "*.png"), recursive=True):
+        norm = p.replace("\\", "/")
+        low = norm.lower()
+        if "ground_truth" not in low and not low.endswith("_mask.png"):
+            continue
+        stem = os.path.splitext(os.path.basename(norm))[0].lower()
+        index[stem] = p
+        if stem.endswith("_mask"):
+            index[stem[:-5]] = p
+    return index
+
+
+def load_gt_mask(
+    img_path: str,
+    shape_hw: tuple[int, int],
+    mask_index: dict[str, str],
+) -> tuple[np.ndarray, bool]:
+    norm = img_path.replace("\\", "/").lower()
+    stem = os.path.splitext(os.path.basename(norm))[0]
+    if "/good/" in norm or ("good" in stem and "bad" not in norm):
+        return np.zeros(shape_hw, dtype=np.uint8), False
+
+    mask_path = mask_index.get(f"{stem}_mask") or mask_index.get(stem)
+    if mask_path is None:
+        return np.zeros(shape_hw, dtype=np.uint8), False
+
+    mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if mask is None:
+        return np.zeros(shape_hw, dtype=np.uint8), False
+    return (mask > 127).astype(np.uint8), True
+
+
+    target_key = os.getenv("BOX_TARGET", "bad_003_regular").lower()
+    out_path = os.getenv(
+        "BOX_OUT",
+        "results/sheet_metal_oi300_maha7x7_boxed.png",
+    )
+    hit = next(
+        (
+            (p, m)
+            for p, m in zip(test_paths, maps)
+            if target_key in os.path.basename(p).lower()
+        ),
+        None,
+    )
+    if hit is None:
+        raise FileNotFoundError(f"Target image matching '{target_key}' not found.")
+    save_boxed_visualization(hit[0], hit[1], pixel_th, img_th, out_path)
+
+
+def save_boxed_visualization(
+    img_path: str,
+    score_map: np.ndarray,
+    pixel_th: float,
+    img_th: float,
+    out_path: str,
+    min_area: int = 40,
+) -> None:
+    img_bgr = cv2.imread(img_path)
+    if img_bgr is None:
+        raise FileNotFoundError(f"Failed to read image: {img_path}")
+
+    binary_mask = (score_map > pixel_th).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel)
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask)
+    total_energy = 0.0
+    box_count = 0
+
+    for i in range(1, num_labels):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        x = int(stats[i, cv2.CC_STAT_LEFT])
+        y = int(stats[i, cv2.CC_STAT_TOP])
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        region_scores = score_map[labels == i]
+        energy = float(np.sum(np.maximum(region_scores - pixel_th, 0.0)))
+        total_energy += energy
+        box_count += 1
+
+        cv2.rectangle(img_bgr, (x, y), (x + w, y + h), (0, 0, 255), 4)
+        cv2.putText(
+            img_bgr,
+            f"E={energy:.0f}",
+            (x, max(30, y - 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.9,
+            (0, 0, 255),
+            2,
+            cv2.LINE_AA,
+        )
+
+    verdict = "NG" if total_energy > img_th else "OK"
+    header = (
+        f"openimages-300 Stage2 Maha+7x7 | {verdict} | "
+        f"score={total_energy:.1f} (th={img_th:.1f}) | boxes={box_count}"
+    )
+    cv2.putText(
+        img_bgr,
+        header,
+        (24, 52),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.1,
+        (0, 0, 255) if verdict == "NG" else (0, 180, 0),
+        3,
+        cv2.LINE_AA,
+    )
+
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    cv2.imwrite(out_path, img_bgr)
+    print(f"Saved boxed image: {out_path} ({verdict}, boxes={box_count})")
+
+
 def main() -> None:
     profile = os.getenv("EADFLOW_BACKBONE", "openimages-300")
     stage_idx = int(os.getenv("EADFLOW_STAGE", "2"))
@@ -278,11 +476,79 @@ def main() -> None:
     labels_arr = np.array(labels)
     reg_mask = np.array(is_reg_list)
 
+    # 正常(regular)の最大スコアを画像判定閾値として F1 を算出
+    good_reg_mask = reg_mask & (labels_arr == 0)
+    img_th = float(np.max(scores[good_reg_mask]))
+    preds_all = (scores > img_th).astype(int)
+    f1_reg = f1_score(labels_arr[reg_mask], preds_all[reg_mask])
+    f1_all = f1_score(labels_arr, preds_all)
+
+    # 省メモリのため 1/4 解像度に揃えて Pixel-level AUROC を算出
+    test_public_dir = os.path.join(data_root, "test_public")
+    mask_index = build_mask_index(test_public_dir)
+
+    pix_y, pix_s = [], []
+    matched_masks = 0
+    for p, m in zip(test_paths, maps):
+        gt, matched = load_gt_mask(p, m.shape, mask_index)
+        if matched:
+            matched_masks += 1
+        sh, sw = max(1, m.shape[0] // 4), max(1, m.shape[1] // 4)
+        pix_y.append(cv2.resize(gt, (sw, sh), interpolation=cv2.INTER_NEAREST).ravel())
+        pix_s.append(cv2.resize(m, (sw, sh), interpolation=cv2.INTER_AREA).ravel())
+
+    pix_y_arr = np.concatenate(pix_y)
+    pix_s_arr = np.concatenate(pix_s)
+    if np.unique(pix_y_arr).size >= 2:
+        pix_auroc_str = f"{roc_auc_score(pix_y_arr, pix_s_arr):.4f}"
+    else:
+        pix_auroc_str = f"N/A (matched_masks={matched_masks}, index={len(mask_index)})"
+
     print(
-        f"[{profile} | Stage {stage_idx} | Mahalanobis + 3x3 AvgPool] "
-        f"pixel_th={pixel_th:.2f} | 全条件 AUROC: {roc_auc_score(labels_arr, scores):.4f} | "
-        f"標準(regular) AUROC: {roc_auc_score(labels_arr[reg_mask], scores[reg_mask]):.4f}"
+        f"[{profile} | Stage {stage_idx} | Mahalanobis + 7x7 AvgPool] "
+        f"pixel_th={pixel_th:.2f} | img_th={img_th:.2f} | "
+        f"Image AUROC (reg/all): {roc_auc_score(labels_arr[reg_mask], scores[reg_mask]):.4f} / "
+        f"{roc_auc_score(labels_arr, scores):.4f} | "
+        f"F1 (reg/all): {f1_reg:.4f} / {f1_all:.4f} | "
+        f"Pixel AUROC (all): {pix_auroc_str} (masks={matched_masks})"
     )
+
+    target_key = os.getenv("BOX_TARGET", "bad/003_regular").replace("\\", "/").lower()
+    out_path = os.getenv(
+        "BOX_OUT",
+        "results/sheet_metal_oi300_maha7x7_boxed.png",
+    )
+    hit = next(
+        (
+            (p, m)
+            for p, m in zip(test_paths, maps)
+            if target_key in p.replace("\\", "/").lower()
+        ),
+        None,
+    )
+    if hit is None:
+        sample_bad = [p for p in test_paths if "/bad/" in p.replace("\\", "/").lower()][:5]
+        raise FileNotFoundError(
+            f"Target image matching '{target_key}' not found. Examples: {sample_bad}"
+        )
+    save_boxed_visualization(hit[0], hit[1], pixel_th, img_th, out_path)
+
+
+    #print(
+    #    f"[{profile} | Stage {stage_idx} | Mahalanobis + 3x3 AvgPool] "
+    #    f"pixel_th={pixel_th:.2f} | 全条件 AUROC: {roc_auc_score(labels_arr, scores):.4f} | "
+    #    f"標準(regular) AUROC: {roc_auc_score(labels_arr[reg_mask], scores[reg_mask]):.4f}"
+    #)
+    #print(
+    #    f"[{profile} | Stage {stage_idx} | Mahalanobis + 5x5 AvgPool] "
+    #    f"pixel_th={pixel_th:.2f} | 全条件 AUROC: {roc_auc_score(labels_arr, scores):.4f} | "
+    #    f"標準(regular) AUROC: {roc_auc_score(labels_arr[reg_mask], scores[reg_mask]):.4f}"
+    #)
+    #print(
+    #    f"[{profile} | Stage {stage_idx} | Mahalanobis + 7x7 AvgPool] "
+    #    f"pixel_th={pixel_th:.2f} | 全条件 AUROC: {roc_auc_score(labels_arr, scores):.4f} | "
+    #    f"標準(regular) AUROC: {roc_auc_score(labels_arr[reg_mask], scores[reg_mask]):.4f}"
+    #)
 
 
 if __name__ == "__main__":

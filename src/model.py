@@ -172,9 +172,7 @@ class AffineCouplingLayer(nn.Module):
         out = self.subnet(x1)
         s_raw, t = torch.chunk(out, 2, dim=1)
         
-        # ★ 修正：sigmoid(0〜1)ではなく、tanhで [-clamp, +clamp] に制限した指数変換を使う
-        # これにより scale は [exp(-2.0), exp(+2.0)] = [0.135, 7.389] の範囲で拡大・縮小の両方が可能になる
-        s_clamped = self.clamp * torch.tanh(s_raw)
+        s_clamped = 0.5 * torch.tanh(s_raw)
         scale = torch.exp(s_clamped)
         if not rev:
             # 順変換 (x -> z)
@@ -224,14 +222,11 @@ class EADFlowNeck(nn.Module):
         # 局所・広域アテンション
         self.flg = FLGAttention(in_channels)
         # ★ 追加：Neckの出力がゼロに潰れるのを防ぎ、Flowへ渡す分布のスケールを常に一定に保つ
-        self.norm = nn.BatchNorm2d(in_channels)
-    def forward(self, feature_map):
-        # 周波数ドメインで特徴を整理
-        x = self.fdeam(feature_map)
-        # アテンションで重要な箇所を強調
-        x = self.flg(x)
-        x = self.norm(x)
-        return x
+        self.norm = nn.BatchNorm2d(in_channels, affine=False)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.fdeam(x)
+        h = self.flg(h)
+        return  self.norm(x + 0.1 * h)
 
 ## マルチスケール対応の EADFlowModule
 #   Stage 1 (高解像度): 「超微細な傷」を狙うときは stage_idx=1 でインスタンス化
@@ -378,25 +373,83 @@ class MVTecAD2TiledDataset(Dataset):
 # ---------------------------------------------------------
 # 2. VGG16の準備（事前学習済み重みのロード）
 # ---------------------------------------------------------
-def get_pretrained_vgg():
-    """
-    ImageNetで事前学習されたVGG16のfeatures部分をロードして返します
-    """
-    # torchvision標準の重みをロード
-    #vgg = models.vgg16(weights=models.VGG16_Weights.IMAGENET1K_V1)
-    vgg = VGG16_GAP(num_classes=1000)
-    state_dict = torch.load(
-        "./vgg16_gap_weights.pth", 
-        map_location="cpu", 
-        weights_only=True
-    )
-    vgg.load_state_dict(state_dict, strict=True)
-    
-    vgg.eval()
-    for param in vgg.parameters():
-        param.requires_grad = False
+import os
+from dataclasses import dataclass
+from typing import Tuple
+import torch
+from torchvision import transforms
 
-    return vgg
+from src.vgg16 import VGG16_GAP
+
+
+@dataclass(frozen=True)
+class BackboneProfile:
+    weights_path: str
+    mean: Tuple[float, float, float]
+    std: Tuple[float, float, float]
+
+
+BACKBONE_PROFILES = {
+    "imagenet-1k": BackboneProfile(
+        weights_path="vgg16_gap_weights.pth",
+        mean=(0.485, 0.456, 0.406),
+        std=(0.229, 0.224, 0.225),
+    ),
+    "openimages-300": BackboneProfile(
+        weights_path="vgg16_gap_openimages_weights.pth",
+        # Open Images スクラッチ学習時に算出した実測値に置き換えてください
+        mean=(0.485, 0.456, 0.406),
+        std=(0.229, 0.224, 0.225),
+    ),
+}
+
+DEFAULT_BACKBONE_PROFILE = os.getenv("EADFLOW_BACKBONE", "openimages-300")
+
+
+def resolve_backbone_profile(profile_name: str | None = None) -> BackboneProfile:
+    name = profile_name or DEFAULT_BACKBONE_PROFILE
+    if name not in BACKBONE_PROFILES:
+        valid = ", ".join(BACKBONE_PROFILES.keys())
+        raise ValueError(f"Unknown backbone profile '{name}'. Choose from: {valid}")
+    return BACKBONE_PROFILES[name]
+
+
+def build_input_normalize(profile_name: str | None = None) -> transforms.Normalize:
+    profile = resolve_backbone_profile(profile_name)
+    return transforms.Normalize(mean=profile.mean, std=profile.std)
+
+
+def get_pretrained_vgg(
+    profile_name: str | None = None,
+    weights_path: str | None = None,
+    device: str | torch.device = "cpu",
+) -> VGG16_GAP:
+    profile = resolve_backbone_profile(profile_name)
+    target_path = weights_path or profile.weights_path
+
+    if not os.path.exists(target_path):
+        raise FileNotFoundError(f"Backbone weights not found: {target_path}")
+
+    backbone = VGG16_GAP()
+    state = torch.load(target_path, map_location=device, weights_only=True)
+    if isinstance(state, dict) and "state_dict" in state:
+        state = state["state_dict"]
+
+    incompatible = backbone.load_state_dict(state, strict=False)
+    unexpected_missing = [
+        k for k in incompatible.missing_keys if not k.startswith("fc.")
+    ]
+    if unexpected_missing or incompatible.unexpected_keys:
+        raise RuntimeError(
+            f"Backbone weight mismatch: missing={unexpected_missing}, "
+            f"unexpected={incompatible.unexpected_keys}"
+        )
+    backbone.to(device)
+    backbone.eval()
+    for param in backbone.parameters():
+        param.requires_grad = False
+    return backbone
+
 
 
 # ---------------------------------------------------------

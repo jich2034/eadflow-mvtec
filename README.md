@@ -1,5 +1,9 @@
 # Multi-Scale EADFlow for High-Resolution Anomaly Detection (MVTec AD 2: sheet_metal)
 
+> **Status: Archived (Experiment Concluded)**
+>
+> Normalizing-flow ablations on the scratch `openimages-300` backbone are concluded here. Active development moved to the standalone, training-free pipeline in [gaussian-ad](https://github.com) (`Stage 2` channel-wise Mahalanobis + local `AvgPool`). The earlier ImageNet-1K baseline remains frozen at tag `v1.0-imagenet`.
+
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)
 ![Lightning](https://shields.io/badge/PyTorch%20Lightning-2.x-792EE5?logo=lightning&logoColor=white)
@@ -43,6 +47,13 @@ It runs on entry-level GPUs (4 GB VRAM) and targets fine scratch detection on MV
 - Mahalanobis Stage 2 (`128x128`): `th=20.51`, regular `0.8000`, all `0.7051`.
 - Mahalanobis Stage 2 + `3x3` AvgPool (`128x128`): `th=19.53`, regular `0.8833`, all `0.8306`.
 
+### Stage 2 Local Pooling & Post-Processing (`openimages-300`, Training-Free Mahalanobis)
+
+- `1x1` (no pooling): `pixel_th=20.51`, regular Image AUROC `0.8000`, all Image AUROC `0.7051`.
+- `3x3` AvgPool (`kernel_size=3, padding=1`): `pixel_th=19.53`, regular Image AUROC `0.8833`, all Image AUROC `0.8306`.
+- `5x5` AvgPool (`kernel_size=5, padding=2`): `pixel_th=17.52`, regular Image AUROC `0.9000`, all Image AUROC `0.8519`.
+- `7x7` AvgPool (`min_area=40`, `min_energy=0`, close `15x15`): `pixel_th=15.69`, `img_th=10049.23`, regular Image AUROC `0.9333`, all Image AUROC `0.8565`, regular F1 `0.9286`, all F1 `0.8364`, all Pixel AUROC `0.5445` (`90` masks, `4x` downsampled evaluation).
+- `7x7` AvgPool (`min_area=120`, `min_energy=200`, close `31x31`): `pixel_th=15.69`, `img_th=8955.05`, regular Image AUROC `0.9500`, all Image AUROC `0.8657`, regular F1 `0.9286`, all F1 `0.8554`, all Pixel AUROC `0.5445` (`90` masks, `4x` downsampled evaluation).
 
 ### Findings
 
@@ -140,6 +151,12 @@ Neither model weights nor dataset images are distributed in this repository; onl
 
 - **`main` (`openimages-300`)**: Uses `vgg16_gap_oi300_backbone.pth`, trained from random initialization (no ImageNet weights) on a 300-class Open Images subset. Upstream photo and annotation licenses apply.
 - **Frozen `v1.0-imagenet` tag (`archive/imagenet-v1`)**: Initialized from `torchvision.models.vgg16_bn(weights=VGG16_BN_Weights.IMAGENET1K_V1)` (`vgg16_bn-6c64b313.pth`, [BSD 3-Clause License](https://github.com/pytorch/vision/blob/main/LICENSE)), with FC layers replaced by GAP and fine-tuned end-to-end on ImageNet-1K (ILSVRC2012; non-commercial research and educational use only under the ImageNet Terms of Access).
+
+## License Note
+
+- Source code in this repository is written for this project (no dataset images or model weights are redistributed).
+- MVTec AD 2 (`sheet_metal`) is used strictly for non-commercial evaluation under CC BY-NC-SA 4.0.
+- `openimages-300` uses a scratch `VGG16_GAP` backbone trained on an Open Images V7 subset (annotations: CC BY 4.0; images listed as CC BY 2.0, verify individually).
 
 ## References
 

@@ -46,8 +46,8 @@ class MVTecAD2Stage2Dataset(Dataset):
         return self.transform(patch), 0
 
 def train():
-    DATA_ROOT = "./data/mvtec_ad_2/sheet_metal"
-    CHECKPOINT_DIR = "./checkpoints/sheet_metal_stage2_robust"
+    DATA_ROOT = "C:/Dataset/mvtec_ad_2/sheet_metal"
+    CHECKPOINT_DIR = "./checkpoints/sheet_metal_stage2_oi300_c05"
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
     BATCH_SIZE = 12
